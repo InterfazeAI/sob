@@ -31,5 +31,6 @@
   "gpt-5.5":                              "GPT-5.5",
   "moonshotai_kimi-k2.6":                 "Kimi-K2.6",
   "x-ai_grok-4.3":                        "Grok-4.3",
-  "z-ai_glm-5.1":                         "GLM-5.1"
+  "z-ai_glm-5.1":                         "GLM-5.1",
+  "Qwen3.5-9B-SOB-S1-Soup":               "Qwen3.5-9B-SOB-S1-Soup"
 }
