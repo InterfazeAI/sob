@@ -32,5 +32,9 @@
   "moonshotai_kimi-k2.6":                 "Kimi-K2.6",
   "x-ai_grok-4.3":                        "Grok-4.3",
   "z-ai_glm-5.1":                         "GLM-5.1",
+  "LiquidAI_LFM2-1.2B-Extract":           "LFM2-1.2B-Extract",
+  "LiquidAI_LFM2-1.2B-Extract-structured-decoding": "LFM2-1.2B-Extract (structured decoding)",
+  "LiquidAI_LFM2-350M-Extract":           "LFM2-350M-Extract",
+  "LiquidAI_LFM2-350M-Extract-structured-decoding": "LFM2-350M-Extract (structured decoding)"
   "Cloudflare_clairic":                   "Clairic"
 }
