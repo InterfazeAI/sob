@@ -16,7 +16,7 @@ class InferenceConfig:
     disable_thinking: bool = True
     tensor_parallel_size: int = 1  # Adjust based on your GPU setup -> 1 for CPU or single GPU, >1 for multiple GPUs
     max_model_len: int = 8192
-    max_tokens: int = 2048
+    max_tokens: int = 16000  # includes thinking tokens
     temperature: float = 0.0
     max_workers: int = 20
     max_retries: int = 5
