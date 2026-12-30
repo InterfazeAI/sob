@@ -15,6 +15,25 @@ from utils.logger import logger
 
 load_dotenv()
 
+# Models that think unless told otherwise; Claude 4.x and older only think on request.
+_THINKING_CAN_BE_DISABLED = {"claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"}
+_THINKING_ALWAYS_ON = {
+    "claude-fable-5",
+    "claude-fable-5-2",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+}
+
+
+def _min_reasoning_kwargs(model_id: str) -> dict:
+    """Return the request arguments for the least reasoning the model accepts."""
+    if model_id in _THINKING_CAN_BE_DISABLED:
+        return {"thinking": {"type": "disabled"}}
+    if model_id in _THINKING_ALWAYS_ON:
+        return {"output_config": {"effort": "low"}}
+    return {}
+
+
 def _backoff_seconds(error: Exception, attempt: int) -> int:
     """Rate-limit-aware exponential backoff.
 
@@ -46,10 +65,18 @@ def _infer_one(
         messages=[{"role": "user", "content": user_msg}],
     )
 
-    exclude_model = ["opus-4-7", "opus-4-8", "claude-fable-5", "claude-sonnet-5"]
+    exclude_model = [
+        "opus-4-7",
+        "opus-4-8",
+        *_THINKING_CAN_BE_DISABLED,
+        *_THINKING_ALWAYS_ON,
+    ]
 
     if config.model_id not in exclude_model:
         kwargs["temperature"] = config.temperature
+
+    if config.disable_thinking:
+        kwargs.update(_min_reasoning_kwargs(config.model_id))
 
     for attempt in range(config.max_retries):
         try:
