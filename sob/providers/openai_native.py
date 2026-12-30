@@ -8,6 +8,8 @@ below:
 
   - GPT-5 / GPT-5-Mini / GPT-5-Nano  → reasoning_effort = "minimal".
     Temperature is NOT accepted; we omit it.
+  - GPT-6 / GPT-6.x                  → "none" where accepted, otherwise "low".
+    Temperature is omitted here too: these models reject it while reasoning.
   - o-series (o1, o3, o4-mini, ...)  → reasoning_effort = "minimal".
     Most also refuse temperature; current code does not pass it for them
     either (the `not startswith("gpt-5")` gate sends temperature, which o1/o3
@@ -37,12 +39,15 @@ from utils.logger import logger
 load_dotenv()
 
 _GPT5_DOTTED = re.compile(r"^gpt-5\.\d")
+_GPT6_ACCEPTS_NONE = {"gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra"}
 
 
 def _min_reasoning_effort(model_id: str) -> str | None:
     """Return the lowest reasoning_effort string the model accepts, or None."""
     if _GPT5_DOTTED.match(model_id):
         return "none"
+    if model_id.startswith("gpt-6"):
+        return "none" if model_id in _GPT6_ACCEPTS_NONE else "low"
     if model_id.startswith("gpt-5") or model_id.startswith("o"):
         return "minimal"
     return None
@@ -77,8 +82,8 @@ def _infer_one(
             },
         }
 
-    # gpt-5 family doesn't accept temperature; other models do.
-    if not config.model_id.startswith("gpt-5"):
+    # gpt-5 and gpt-6 families don't accept temperature; other models do.
+    if not config.model_id.startswith(("gpt-5", "gpt-6")):
         request_kwargs["temperature"] = config.temperature
 
     # Reasoning models: pick the lowest effort value the model accepts.
