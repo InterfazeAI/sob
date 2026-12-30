@@ -185,6 +185,13 @@ python evaluate.py data/text_responses/                # all response_*.jsonl
 python evaluate.py data/audio_responses/ --modality audio
 ```
 
+The summary also reports **Value Match**: the F1 of correct values, ignoring list order, letter case, punctuation and articles. It is informational and does not affect the leaderboard. For free-text answers, **Meaning Match** pairs values that say the same thing in different words, using an LLM judge (needs `ANTHROPIC_API_KEY`):
+
+```bash
+python -m sob.judge data/audio_responses/response_<model>_audio.jsonl matches.jsonl
+python evaluate.py data/audio_responses/response_<model>_audio.jsonl --meaning-matches matches.jsonl
+```
+
 ## Submitting a new model
 
 The leaderboard is rebuilt from `data/evaluation/` by [`scripts/build_leaderboard.py`](scripts/build_leaderboard.py) on every push to `main`, published to the [`interfaze-ai/sob-leaderboard`](https://huggingface.co/datasets/interfaze-ai/sob-leaderboard) dataset, and rendered by the [Space](https://huggingface.co/spaces/interfaze-ai/sob-leaderboard).

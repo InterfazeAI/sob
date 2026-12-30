@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft7Validator, ValidationError
+from scipy.optimize import linear_sum_assignment
 
 
 DIFFICULTY_WEIGHTS = {
@@ -27,6 +28,8 @@ METRIC_DISPLAY_NAMES = {
     "schema_valid_input": "Schema Valid Input",
     "schema_compliance": "JSON Pass Rate",
     "leaf_value_em": "Truth Score",
+    "leaf_value_match": "Value Match",
+    "leaf_meaning_match": "Meaning Match",
     "value_token_f1": "Faithfulness Score",
     "hier_path_recall": "Path Recall",
     "path_set_f1": "Structure Coverage",
@@ -110,6 +113,11 @@ def parse_args() -> argparse.Namespace:
         default=20,
         help="Number of most common missing paths to include in error_analysis. Default: 20",
     )
+    parser.add_argument(
+        "--meaning-matches",
+        type=Path,
+        help="JSONL written by sob.judge for this response file. Adds the Meaning Match metric.",
+    )
     return parser.parse_args()
 
 
@@ -126,7 +134,9 @@ def main() -> None:
 
     for response_file in response_files:
         modality = infer_modality(response_file, args.modality)
-        records, data_quality = evaluate_file(response_file, modality)
+        records, data_quality = evaluate_file(
+            response_file, modality, args.meaning_matches
+        )
         if not records:
             raise SystemExit(f"No valid records found in {response_file}")
 
@@ -206,9 +216,13 @@ def write_records(
 
 
 def evaluate_file(
-    response_file: Path, modality: str
+    response_file: Path, modality: str, meaning_matches: Path | None = None
 ) -> tuple[list[RecordMetrics], dict[str, int]]:
     records: list[RecordMetrics] = []
+    judged = None
+    if meaning_matches:
+        lines = meaning_matches.read_text(encoding="utf-8").splitlines()
+        judged = {row["record_id"]: row["matches"] for row in map(json.loads, lines)}
     data_quality = {
         "json_parse_fail_count": 0,
         "json_non_structured_root_count": 0,
@@ -229,6 +243,8 @@ def evaluate_file(
                 continue
 
             evaluated = evaluate_record(record, modality)
+            if judged is not None:
+                add_meaning_match(evaluated.row, record, judged)
             row = evaluated.row
             if row["json_parse_success"] == 0.0:
                 data_quality["json_parse_fail_count"] += 1
@@ -302,7 +318,14 @@ def evaluate_record(record: dict[str, Any], modality: str) -> RecordMetrics:
     hardening = 1.0 if parsed_ok and root_structured and schema_compliance else 0.0
     coverage_gate = compute_coverage_gate(modality, raw_path_set_f1)
 
+    matches = matched_leaves(ground_truth, candidate)
+
     leaf_value_em = raw_leaf_em * hardening * coverage_gate
+    # The prompt asks for null when unknown, so a null costs its field, not the record.
+    scorable = root_structured and (
+        schema_compliance or only_null_errors(candidate, schema)
+    )
+    leaf_value_match = leaf_f1(matches, gt_leafs, pred_leafs) if scorable else 0.0
     value_token_f1 = raw_value_token_f1 * hardening * coverage_gate
     hier_path_recall = raw_path_recall * hardening
     path_set_f1 = raw_path_set_f1 * hardening
@@ -325,6 +348,7 @@ def evaluate_record(record: dict[str, Any], modality: str) -> RecordMetrics:
         "schema_valid_input": schema_valid_input,
         "schema_compliance": schema_compliance,
         "leaf_value_em": leaf_value_em,
+        "leaf_value_match": leaf_value_match,
         "value_token_f1": value_token_f1,
         "hier_path_recall": hier_path_recall,
         "path_set_f1": path_set_f1,
@@ -384,6 +408,13 @@ def validates(candidate: Any, schema: dict[str, Any]) -> bool:
         return True
     except ValidationError:
         return False
+
+
+def only_null_errors(candidate: Any, schema: Any) -> bool:
+    return is_valid_schema(schema) and all(
+        error.instance is None and error.validator in {"type", "enum"}
+        for error in Draft7Validator(schema).iter_errors(candidate)
+    )
 
 
 def flatten_leaf_paths(value: Any, prefix: str = "") -> dict[str, Any]:
@@ -573,6 +604,58 @@ def exact_match_ratio(gt_leafs: dict[str, Any], pred_leafs: dict[str, Any]) -> f
     return matches / len(gt_leafs)
 
 
+def matched_leaves(gold: Any, pred: Any) -> int:
+    """Count gold leaves the prediction gets right, pairing list items in any order."""
+    if isinstance(gold, dict):
+        if not isinstance(pred, dict):
+            return 0
+        return sum(
+            matched_leaves(child, pred[key])
+            for key, child in gold.items()
+            if key in pred
+        )
+    if isinstance(gold, list):
+        if not isinstance(pred, list) or not gold or not pred:
+            return 0
+        counts = [[matched_leaves(g, p) for p in pred] for g in gold]
+        rows, cols = linear_sum_assignment(counts, maximize=True)
+        return sum(counts[row][col] for row, col in zip(rows, cols))
+    return int(same_value(gold, pred))
+
+
+def same_value(gold: Any, pred: Any) -> bool:
+    if isinstance(gold, str) and isinstance(pred, str):
+        return normalize_tokens(gold) == normalize_tokens(pred)
+    if isinstance(gold, bool) or isinstance(pred, bool):
+        return gold is pred
+    return gold == pred
+
+
+def leaf_f1(
+    matches: int, gt_leafs: dict[str, Any], pred_leafs: dict[str, Any]
+) -> float:
+    return ratio(2 * matches, len(gt_leafs) + len(pred_leafs))
+
+
+def add_meaning_match(
+    row: dict[str, Any], record: dict[str, Any], judged: dict[str, list]
+) -> None:
+    output = record["output"]
+    if not row["schema_compliance"] and not (
+        row["json_root_structured"]
+        and only_null_errors(
+            output["candidate_response"], record["input"]["json_schema"]
+        )
+    ):
+        row["leaf_meaning_match"] = 0.0
+        return
+    row["leaf_meaning_match"] = leaf_f1(
+        len(judged[row["record_id"]]),
+        flatten_leaf_paths(output["ground_truth"]),
+        flatten_leaf_paths(output["candidate_response"]),
+    )
+
+
 def mean_token_f1(gt_leafs: dict[str, Any], pred_leafs: dict[str, Any]) -> float:
     if not gt_leafs:
         return 1.0
@@ -654,12 +737,15 @@ def build_summary(
         "schema_valid_input",
         "schema_compliance",
         "leaf_value_em",
+        "leaf_value_match",
         "value_token_f1",
         "hier_path_recall",
         "path_set_f1",
         "type_precision",
         "strict_json_em",
     ]
+    if "leaf_meaning_match" in rows[0]:
+        metrics.append("leaf_meaning_match")
     overall = summarize_rows(rows, metrics, bootstrap_samples, seed, weighted=False)
     overall_weighted = summarize_rows(
         rows, metrics, bootstrap_samples, seed, weighted=True
